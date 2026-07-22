@@ -62,6 +62,8 @@ export interface GameState {
   round: number;
   revealIndex: number;
   eliminatedLog: EliminationEntry[];
+  /** Newly eliminated this action — must be acknowledged before next phase UI */
+  pendingReveal: EliminationEntry[];
   pendingVengeanceId: string | null;
   pendingMrWhiteId: string | null;
   winners: WinResult | null;
