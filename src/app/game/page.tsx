@@ -12,11 +12,12 @@ import {
   Vote,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { MrWhiteGuess } from "@/components/MrWhiteGuess";
 import { VengeanceModal } from "@/components/VengeanceModal";
 import { VoteGrid } from "@/components/VoteGrid";
 import { getAvatar } from "@/lib/gameLogic";
+import type { EliminationEntry } from "@/lib/types";
 import { useGameStore } from "@/store/gameStore";
 
 const ROLE_COLOR: Record<string, string> = {
@@ -31,6 +32,107 @@ const ROLE_LABEL: Record<string, string> = {
   mr_white: "Mr. White",
 };
 
+const SPECIAL_LABEL: Record<string, string> = {
+  jester: "Jester",
+  chameleon: "Caméléon",
+  vengeuse: "Vengeuse",
+  amoureux: "Amoureux",
+};
+
+function EliminationReveal({
+  entries,
+  onContinue,
+}: {
+  entries: EliminationEntry[];
+  onContinue: () => void;
+}) {
+  const isAmoureuxCascade =
+    entries.length >= 2 &&
+    entries[0]?.specialRole === "amoureux" &&
+    entries[1]?.specialRole === "amoureux";
+
+  return (
+    <main className="flex flex-col min-h-dvh items-center justify-center bg-[var(--bg)] px-4">
+      <motion.div
+        initial={{ scale: 0.8, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        className="max-w-sm w-full flex flex-col items-center gap-6 text-center"
+      >
+        {isAmoureuxCascade ? (
+          <>
+            <motion.div
+              animate={{ scale: [1, 1.15, 1] }}
+              transition={{ repeat: 2, duration: 0.6 }}
+              className="w-24 h-24 rounded-full bg-orange-500/15 border-2 border-orange-500/40 flex items-center justify-center"
+            >
+              <Heart className="w-12 h-12 text-orange-500" />
+            </motion.div>
+            <div>
+              <p className="text-xs font-bold text-orange-500 uppercase tracking-widest mb-2">
+                Cascade Amoureuse
+              </p>
+              <h2 className="text-2xl font-black text-[var(--text)]">
+                {entries[0]!.playerName} & {entries[1]!.playerName}
+              </h2>
+              <p className="text-[var(--text-muted)] mt-3 leading-relaxed">
+                Les deux Amoureux étaient liés. L&apos;un est mort... l&apos;autre ne pouvait pas
+                rester seul.
+              </p>
+              <p className="text-orange-500 font-semibold mt-1">Ils partent ensemble.</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="w-24 h-24 rounded-full bg-red-500/15 border-2 border-red-500/40 flex items-center justify-center">
+              <Skull className="w-12 h-12 text-red-500" />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-red-500 uppercase tracking-widest mb-2">
+                Éliminé{entries.length > 1 ? "s" : ""}
+              </p>
+              <h2 className="text-2xl font-black text-[var(--text)]">
+                {entries.map((e) => e.playerName).join(" & ")}
+              </h2>
+            </div>
+          </>
+        )}
+
+        <div className="w-full flex flex-col gap-2">
+          {entries.map((e) => (
+            <div
+              key={e.playerId}
+              className="flex items-center gap-3 px-4 py-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] text-left"
+            >
+              <span className="font-bold text-[var(--text)] flex-1">{e.playerName}</span>
+              {e.specialRole && (
+                <span className="text-xs font-bold text-orange-500">
+                  {SPECIAL_LABEL[e.specialRole] ?? e.specialRole}
+                </span>
+              )}
+              <span
+                className="text-sm font-black px-2.5 py-1 rounded-full"
+                style={{
+                  color: ROLE_COLOR[e.role] ?? "#888",
+                  background: `${ROLE_COLOR[e.role] ?? "#888"}22`,
+                }}
+              >
+                {ROLE_LABEL[e.role] ?? e.role}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <button
+          onClick={onContinue}
+          className="w-full h-14 rounded-2xl bg-gradient-to-r from-orange-500 to-red-600 text-white font-bold active:scale-95 transition-transform shadow-lg shadow-orange-500/25"
+        >
+          Continuer
+        </button>
+      </motion.div>
+    </main>
+  );
+}
+
 export default function GamePage() {
   const router = useRouter();
   const {
@@ -39,6 +141,7 @@ export default function GamePage() {
     round,
     config,
     eliminatedLog,
+    pendingReveal,
     pendingVengeanceId,
     pendingMrWhiteId,
     firstSpeakerId,
@@ -46,12 +149,13 @@ export default function GamePage() {
     eliminatePlayer,
     resolveVengeance,
     resolveMrWhiteGuess,
+    dismissPendingReveal,
   } = useGameStore();
 
   useEffect(() => {
-    if (phase === "result") router.replace("/result");
+    if (phase === "result" && pendingReveal.length === 0) router.replace("/result");
     if (phase === "lobby" || phase === "config" || phase === "reveal") router.replace("/");
-  }, [phase, router]);
+  }, [phase, pendingReveal.length, router]);
 
   // Timer
   const [speakerIdx, setSpeakerIdx] = useState(0);
@@ -62,27 +166,6 @@ export default function GamePage() {
     setSpeakerIdx(0);
     setTimeLeft(config.timerDuration ?? 30);
   }, [round]);
-
-  // Amoureux cascade drama detection
-  const [amoureuxDrama, setAmoureuxDrama] = useState<{ name1: string; name2: string } | null>(null);
-  const prevLogLenRef = useRef(eliminatedLog.length);
-
-  useEffect(() => {
-    const prev = prevLogLenRef.current;
-    const curr = eliminatedLog.length;
-    prevLogLenRef.current = curr;
-
-    if (curr === prev + 2) {
-      const last2 = eliminatedLog.slice(-2);
-      if (
-        last2[0]?.specialRole === "amoureux" &&
-        last2[1]?.specialRole === "amoureux" &&
-        last2[0].round === last2[1].round
-      ) {
-        setAmoureuxDrama({ name1: last2[0].playerName, name2: last2[1].playerName });
-      }
-    }
-  }, [eliminatedLog]);
 
   const alivePlayers = [...players].filter((p) => p.alive).sort((a, b) => a.order - b.order);
   const firstSpeakerIdx = alivePlayers.findIndex((p) => p.id === firstSpeakerId);
@@ -111,43 +194,9 @@ export default function GamePage() {
     return () => clearTimeout(id);
   }, [config.timerEnabled, config.timerDuration, phase, allSpoke, timeLeft]);
 
-  // ── Amoureux drama overlay ─────────────────────────────────────────────────
-  if (amoureuxDrama) {
-    return (
-      <main className="flex flex-col min-h-dvh items-center justify-center bg-[var(--bg)] px-4">
-        <motion.div
-          initial={{ scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          className="max-w-sm w-full flex flex-col items-center gap-6 text-center"
-        >
-          <motion.div
-            animate={{ scale: [1, 1.15, 1] }}
-            transition={{ repeat: 2, duration: 0.6 }}
-            className="w-24 h-24 rounded-full bg-orange-500/15 border-2 border-orange-500/40 flex items-center justify-center"
-          >
-            <Heart className="w-12 h-12 text-orange-500" />
-          </motion.div>
-          <div>
-            <p className="text-xs font-bold text-orange-500 uppercase tracking-widest mb-2">
-              Cascade Amoureuse
-            </p>
-            <h2 className="text-2xl font-black text-[var(--text)]">
-              {amoureuxDrama.name1} & {amoureuxDrama.name2}
-            </h2>
-            <p className="text-[var(--text-muted)] mt-3 leading-relaxed">
-              Les deux Amoureux étaient liés. L'un est mort... l'autre ne pouvait pas rester seul.
-            </p>
-            <p className="text-orange-500 font-semibold mt-1">Ils partent ensemble. 💔</p>
-          </div>
-          <button
-            onClick={() => setAmoureuxDrama(null)}
-            className="w-full h-14 rounded-2xl bg-gradient-to-r from-orange-500 to-red-600 text-white font-bold active:scale-95 transition-transform shadow-lg shadow-orange-500/25"
-          >
-            Continuer
-          </button>
-        </motion.div>
-      </main>
-    );
+  // ── Elimination reveal (roles) — always before MW guess / vengeance / next round ──
+  if (pendingReveal.length > 0) {
+    return <EliminationReveal entries={pendingReveal} onContinue={dismissPendingReveal} />;
   }
 
   // ── Mr. White guess ────────────────────────────────────────────────────────
@@ -180,6 +229,11 @@ export default function GamePage() {
         </main>
       );
     }
+  }
+
+  // Result after reveal dismissed
+  if (phase === "result") {
+    return null;
   }
 
   return (

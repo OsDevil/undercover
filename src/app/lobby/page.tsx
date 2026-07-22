@@ -223,13 +223,14 @@ export default function SetupPage() {
 
   const [customMode, setCustomMode] = useState(config.difficulty === "custom");
   const [difficulty, setDifficulty] = useState<Difficulty>(
-    config.difficulty !== "custom" ? (config.difficulty as Difficulty) : "easy"
+    config.difficulty !== "custom" ? (config.difficulty as Difficulty) : "medium"
   );
   const [civilWord, setCivilWord] = useState(config.civilWord || "");
   const [undercoverWord, setUndercoverWord] = useState(config.undercoverWord || "");
   const [wordsRolled, setWordsRolled] = useState(
     !!config.civilWord && config.difficulty !== "custom"
   );
+  const autoRolledRef = useRef(false);
 
   const DIFF_OPTIONS: { value: Difficulty; label: string }[] = [
     { value: "easy", label: "Facile" },
@@ -243,6 +244,16 @@ export default function SetupPage() {
     setUndercoverWord(pair.undercover);
     setWordsRolled(true);
   }
+
+  // Default difficulty is Moyen — auto-draw a pair so rematch can launch immediately
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only auto-roll
+  useEffect(() => {
+    if (autoRolledRef.current) return;
+    if (customMode) return;
+    if (wordsRolled) return;
+    autoRolledRef.current = true;
+    rollWords(difficulty);
+  }, []);
 
   const wordsReady = customMode
     ? civilWord.trim().length > 0 && undercoverWord.trim().length > 0
@@ -426,10 +437,15 @@ export default function SetupPage() {
                 <SectionTitle>Mots secrets</SectionTitle>
                 <button
                   onClick={() => {
-                    setCustomMode((v) => !v);
-                    setCivilWord("");
-                    setUndercoverWord("");
-                    setWordsRolled(false);
+                    if (customMode) {
+                      setCustomMode(false);
+                      rollWords(difficulty);
+                    } else {
+                      setCustomMode(true);
+                      setCivilWord("");
+                      setUndercoverWord("");
+                      setWordsRolled(false);
+                    }
                   }}
                   className="flex items-center gap-1 text-xs text-[var(--accent)] font-semibold"
                 >
@@ -494,7 +510,7 @@ export default function SetupPage() {
                     </div>
                   ) : (
                     <p className="text-xs text-[var(--text-muted)] text-center py-1">
-                      Sélectionne une difficulté pour tirer les mots
+                      Tirage des mots en cours…
                     </p>
                   )}
                 </div>

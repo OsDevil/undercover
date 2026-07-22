@@ -2,14 +2,9 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import {
-  checkVictory,
-  getLoverPartner,
-  pickFirstSpeaker,
-  shouldTriggerMrWhiteGuess,
-} from "@/lib/gameLogic";
+import { checkVictory, getLoverPartner, pickFirstSpeaker } from "@/lib/gameLogic";
 import { assignRoles } from "@/lib/roleAssigner";
-import type { GameConfig, GameState, Player } from "@/lib/types";
+import type { EliminationEntry, GameConfig, GameState, Player } from "@/lib/types";
 
 interface GameStore extends GameState {
   // Lobby
@@ -25,6 +20,7 @@ interface GameStore extends GameState {
 
   // Reveal
   advanceReveal: () => void;
+  dismissPendingReveal: () => void;
 
   // Game loop
   setPhase: (phase: GameState["phase"]) => void;
@@ -42,7 +38,7 @@ const DEFAULT_CONFIG: GameConfig = {
   undercoverCount: 1,
   mrWhiteCount: 0,
   specialRoles: {},
-  difficulty: "easy",
+  difficulty: "medium",
   civilWord: "",
   undercoverWord: "",
   timerEnabled: false,
@@ -57,11 +53,21 @@ const INITIAL_STATE: GameState = {
   round: 1,
   revealIndex: 0,
   eliminatedLog: [],
+  pendingReveal: [],
   pendingVengeanceId: null,
   pendingMrWhiteId: null,
   winners: null,
   firstSpeakerId: null,
 };
+
+function findEliminatedMrWhite(
+  target: Player,
+  loverPartner: Player | null | undefined
+): Player | null {
+  if (target.role === "mr_white") return target;
+  if (loverPartner?.role === "mr_white") return loverPartner;
+  return null;
+}
 
 export const useGameStore = create<GameStore>()(
   persist(
@@ -113,6 +119,7 @@ export const useGameStore = create<GameStore>()(
           round: 1,
           revealIndex: 0,
           eliminatedLog: [],
+          pendingReveal: [],
           winners: null,
           firstSpeakerId: pickFirstSpeaker(assigned, config),
           pendingVengeanceId: null,
@@ -130,14 +137,16 @@ export const useGameStore = create<GameStore>()(
         }
       },
 
+      dismissPendingReveal: () => set({ pendingReveal: [] }),
+
       setPhase: (phase) => set({ phase }),
 
       eliminatePlayer: (playerId) => {
         const { players, eliminatedLog, round, config } = get();
         const target = players.find((p) => p.id === playerId);
-        if (!target) return;
+        if (!target || !target.alive) return;
 
-        const entry = {
+        const entry: EliminationEntry = {
           round,
           playerId: target.id,
           playerName: target.name,
@@ -146,8 +155,8 @@ export const useGameStore = create<GameStore>()(
         };
 
         let updatedPlayers = players.map((p) => (p.id === playerId ? { ...p, alive: false } : p));
-
         const newLog = [...eliminatedLog, entry];
+        const justEliminated: EliminationEntry[] = [entry];
 
         // Amoureux cascade: if lover dies, partner dies too
         const loverPartner = getLoverPartner(updatedPlayers, playerId);
@@ -155,13 +164,15 @@ export const useGameStore = create<GameStore>()(
           updatedPlayers = updatedPlayers.map((p) =>
             p.id === loverPartner.id ? { ...p, alive: false } : p
           );
-          newLog.push({
+          const loverEntry: EliminationEntry = {
             round,
             playerId: loverPartner.id,
             playerName: loverPartner.name,
             role: loverPartner.role,
             specialRole: loverPartner.specialRole,
-          });
+          };
+          newLog.push(loverEntry);
+          justEliminated.push(loverEntry);
         }
 
         // Jester check first (round 1)
@@ -169,6 +180,7 @@ export const useGameStore = create<GameStore>()(
           set({
             players: updatedPlayers,
             eliminatedLog: newLog,
+            pendingReveal: justEliminated,
             winners: {
               team: "jester",
               winnerIds: [playerId],
@@ -184,41 +196,33 @@ export const useGameStore = create<GameStore>()(
           set({
             players: updatedPlayers,
             eliminatedLog: newLog,
+            pendingReveal: justEliminated,
             pendingVengeanceId: playerId,
             phase: "vengeance",
           });
           return;
         }
 
-        // Mr. White voted out → always get a guess before any victory check
-        if (target.role === "mr_white") {
+        // Mr. White eliminated (voted out OR died via amoureux cascade) → guess
+        const mrWhiteVictim = findEliminatedMrWhite(target, loverPartner);
+        if (mrWhiteVictim) {
           set({
             players: updatedPlayers,
             eliminatedLog: newLog,
-            pendingMrWhiteId: playerId,
+            pendingReveal: justEliminated,
+            pendingMrWhiteId: mrWhiteVictim.id,
             phase: "mr_white_guess",
           });
           return;
         }
 
-        // Surviving Mr. White scenario (alive after others were eliminated)
-        const mrWhiteId = shouldTriggerMrWhiteGuess(updatedPlayers);
         const victory = checkVictory(updatedPlayers, newLog, round);
-
-        if (mrWhiteId && !victory) {
-          set({
-            players: updatedPlayers,
-            eliminatedLog: newLog,
-            pendingMrWhiteId: mrWhiteId,
-            phase: "mr_white_guess",
-          });
-          return;
-        }
 
         if (victory) {
           set({
             players: updatedPlayers,
             eliminatedLog: newLog,
+            pendingReveal: justEliminated,
             winners: victory,
             phase: "result",
           });
@@ -228,6 +232,7 @@ export const useGameStore = create<GameStore>()(
         set({
           players: updatedPlayers,
           eliminatedLog: newLog,
+          pendingReveal: justEliminated,
           pendingVengeanceId: null,
           pendingMrWhiteId: null,
           phase: "playing",
@@ -237,24 +242,25 @@ export const useGameStore = create<GameStore>()(
       },
 
       resolveVengeance: (targetId) => {
-        const { players, eliminatedLog, round, config } = get();
+        const { players, eliminatedLog, round, config, pendingVengeanceId } = get();
+        const vengeuse = players.find((p) => p.id === pendingVengeanceId);
         let updatedPlayers = players;
         let newLog = eliminatedLog;
+        const justEliminated: EliminationEntry[] = [];
 
         if (targetId) {
           const target = players.find((p) => p.id === targetId);
-          if (target) {
+          if (target?.alive) {
             updatedPlayers = players.map((p) => (p.id === targetId ? { ...p, alive: false } : p));
-            newLog = [
-              ...eliminatedLog,
-              {
-                round,
-                playerId: target.id,
-                playerName: target.name,
-                role: target.role,
-                specialRole: target.specialRole,
-              },
-            ];
+            const entry: EliminationEntry = {
+              round,
+              playerId: target.id,
+              playerName: target.name,
+              role: target.role,
+              specialRole: target.specialRole,
+            };
+            newLog = [...eliminatedLog, entry];
+            justEliminated.push(entry);
 
             // Amoureux cascade for vengeance target
             const loverPartner = getLoverPartner(updatedPlayers, targetId);
@@ -262,22 +268,26 @@ export const useGameStore = create<GameStore>()(
               updatedPlayers = updatedPlayers.map((p) =>
                 p.id === loverPartner.id ? { ...p, alive: false } : p
               );
-              newLog.push({
+              const loverEntry: EliminationEntry = {
                 round,
                 playerId: loverPartner.id,
                 playerName: loverPartner.name,
                 role: loverPartner.role,
                 specialRole: loverPartner.specialRole,
-              });
+              };
+              newLog.push(loverEntry);
+              justEliminated.push(loverEntry);
             }
 
-            // Mr. White killed by vengeance gets to guess before any victory check
-            if (target.role === "mr_white") {
+            // Mr. White killed by vengeance (or their lover cascade) gets to guess
+            const mrWhiteVictim = findEliminatedMrWhite(target, loverPartner);
+            if (mrWhiteVictim) {
               set({
                 players: updatedPlayers,
                 eliminatedLog: newLog,
+                pendingReveal: justEliminated,
                 pendingVengeanceId: null,
-                pendingMrWhiteId: targetId,
+                pendingMrWhiteId: mrWhiteVictim.id,
                 phase: "mr_white_guess",
               });
               return;
@@ -285,24 +295,26 @@ export const useGameStore = create<GameStore>()(
           }
         }
 
-        const mrWhiteId = shouldTriggerMrWhiteGuess(updatedPlayers);
-        const victory = checkVictory(updatedPlayers, newLog, round);
-
-        if (mrWhiteId && !victory) {
+        // Vengeuse herself was Mr. White — she gets her guess after resolving vengeance
+        if (vengeuse?.role === "mr_white") {
           set({
             players: updatedPlayers,
             eliminatedLog: newLog,
+            pendingReveal: justEliminated,
             pendingVengeanceId: null,
-            pendingMrWhiteId: mrWhiteId,
+            pendingMrWhiteId: vengeuse.id,
             phase: "mr_white_guess",
           });
           return;
         }
 
+        const victory = checkVictory(updatedPlayers, newLog, round);
+
         if (victory) {
           set({
             players: updatedPlayers,
             eliminatedLog: newLog,
+            pendingReveal: justEliminated,
             pendingVengeanceId: null,
             winners: victory,
             phase: "result",
@@ -313,6 +325,7 @@ export const useGameStore = create<GameStore>()(
         set({
           players: updatedPlayers,
           eliminatedLog: newLog,
+          pendingReveal: justEliminated,
           pendingVengeanceId: null,
           phase: "playing",
           round: round + 1,
@@ -333,23 +346,35 @@ export const useGameStore = create<GameStore>()(
             },
             phase: "result",
             pendingMrWhiteId: null,
+            pendingReveal: [],
           });
           return;
         }
 
-        // Mr. White lost — check actual victory state (undercovers may still be alive)
-        const victory = checkVictory(players, eliminatedLog, round);
+        // Failed guess — ensure Mr. White stays out, then resolve victory
+        const updatedPlayers = players.map((p) =>
+          p.id === pendingMrWhiteId ? { ...p, alive: false } : p
+        );
+        const victory = checkVictory(updatedPlayers, eliminatedLog, round);
         if (victory) {
-          set({ winners: victory, phase: "result", pendingMrWhiteId: null });
+          set({
+            players: updatedPlayers,
+            winners: victory,
+            phase: "result",
+            pendingMrWhiteId: null,
+            pendingReveal: [],
+          });
           return;
         }
 
         // No victory yet — game continues without Mr. White
         set({
+          players: updatedPlayers,
           pendingMrWhiteId: null,
+          pendingReveal: [],
           phase: "playing",
           round: round + 1,
-          firstSpeakerId: pickFirstSpeaker(players, config),
+          firstSpeakerId: pickFirstSpeaker(updatedPlayers, config),
         });
       },
 
@@ -389,20 +414,25 @@ export const useGameStore = create<GameStore>()(
         round: state.round,
         revealIndex: state.revealIndex,
         eliminatedLog: state.eliminatedLog,
+        pendingReveal: state.pendingReveal,
         pendingVengeanceId: state.pendingVengeanceId,
         pendingMrWhiteId: state.pendingMrWhiteId,
         winners: state.winners,
         firstSpeakerId: state.firstSpeakerId,
       }),
-      // Migrate old persisted state missing timer fields
-      merge: (persisted, current) => ({
-        ...current,
-        ...(persisted as Partial<typeof current>),
-        config: {
-          ...DEFAULT_CONFIG,
-          ...((persisted as Partial<typeof current>).config ?? {}),
-        },
-      }),
+      // Migrate old persisted state missing newer fields
+      merge: (persisted, current) => {
+        const p = persisted as Partial<typeof current>;
+        return {
+          ...current,
+          ...p,
+          pendingReveal: p.pendingReveal ?? [],
+          config: {
+            ...DEFAULT_CONFIG,
+            ...(p.config ?? {}),
+          },
+        };
+      },
     }
   )
 );

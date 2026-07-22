@@ -64,7 +64,7 @@ export function checkVictory(
     };
   }
 
-  // Mr. White alone wins
+  // Mr. White alone wins (last survivor — e.g. last civil voted out in a 1v1)
   if (alive.length === 1 && aliveMrWhites.length === 1) {
     return {
       team: "mr_white",
@@ -73,8 +73,9 @@ export function checkVictory(
     };
   }
 
-  // Civil + Mr. White only → Mr. White gets a guess (signal, not win yet)
-  // Handled by pendingMrWhiteId in store
+  // Note: MW + civils only (or 1v1v1 MW/civil/UC) is NOT an auto-win and does NOT
+  // force a Mr. White guess. Mr. White only guesses when he is eliminated.
+  // 1v1v1 continues until a win condition above is met.
 
   // Undercovers ≥ Civils and no Mr. White → Undercovers win
   if (
@@ -89,19 +90,6 @@ export function checkVictory(
     };
   }
 
-  return null;
-}
-
-export function shouldTriggerMrWhiteGuess(players: Player[]): string | null {
-  const alive = players.filter((p) => p.alive);
-  const aliveCivils = alive.filter((p) => p.role === "civil");
-  const aliveUndercovers = alive.filter((p) => p.role === "undercover");
-  const aliveMrWhites = alive.filter((p) => p.role === "mr_white");
-
-  // Civil + Mr. White are the only ones left
-  if (aliveMrWhites.length === 1 && aliveUndercovers.length === 0 && aliveCivils.length >= 1) {
-    return aliveMrWhites[0]!.id;
-  }
   return null;
 }
 
