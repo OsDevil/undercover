@@ -3,10 +3,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { checkVictory, getLoverPartner, pickFirstSpeaker } from "@/lib/gameLogic";
-import { assignRoles } from "@/lib/roleAssigner";
+import { assignRoles, roleKey } from "@/lib/roleAssigner";
 import type { EliminationEntry, GameConfig, GameState, Player } from "@/lib/types";
 
 interface GameStore extends GameState {
+  /** Dernier rôle tiré par joueur, gardé d'une partie à l'autre. */
+  lastRoles: Record<string, Player["role"]>;
+
   // Lobby
   addPlayer: (name: string) => void;
   removePlayer: (id: string) => void;
@@ -73,6 +76,7 @@ export const useGameStore = create<GameStore>()(
   persist(
     (set, get) => ({
       ...INITIAL_STATE,
+      lastRoles: {},
 
       addPlayer: (name) => {
         const { players } = get();
@@ -111,9 +115,17 @@ export const useGameStore = create<GameStore>()(
       setConfig: (config) => set({ config }),
 
       startGame: () => {
-        const { players, config } = get();
-        const assigned = assignRoles(players, config);
+        const { players, lastRoles, config: saved } = get();
+        // Mots tirés seulement : en saisie libre, l'organisateur a choisi le camp de chaque mot.
+        const swap = saved.difficulty !== "custom" && Math.random() < 0.5;
+        const config = swap
+          ? { ...saved, civilWord: saved.undercoverWord, undercoverWord: saved.civilWord }
+          : saved;
+        const assigned = assignRoles(players, config, lastRoles);
+        const drawn = Object.fromEntries(assigned.map((p) => [roleKey(p.name), p.role]));
         set({
+          config,
+          lastRoles: { ...lastRoles, ...drawn },
           players: assigned,
           phase: "reveal",
           round: 1,
@@ -409,6 +421,7 @@ export const useGameStore = create<GameStore>()(
       name: "undercover-game",
       partialize: (state) => ({
         players: state.players,
+        lastRoles: state.lastRoles,
         config: state.config,
         phase: state.phase,
         round: state.round,

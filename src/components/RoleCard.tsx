@@ -1,12 +1,13 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Eye, EyeOff, HelpCircle, ShieldQuestion, X } from "lucide-react";
+import { Eye, EyeOff, HelpCircle, X } from "lucide-react";
 import { useState } from "react";
-import { getAvatar, getWordDisplay } from "@/lib/gameLogic";
+import { RoleSecret } from "@/components/RoleSecret";
+import { getAvatar } from "@/lib/gameLogic";
 import type { Player } from "@/lib/types";
 
-const SPECIAL_LABEL: Record<string, string> = {
+export const SPECIAL_LABEL: Record<string, string> = {
   jester: "Jester",
   chameleon: "Caméléon",
   vengeuse: "Vengeuse",
@@ -42,9 +43,7 @@ export function RoleCard({
 }) {
   const [revealed, setRevealed] = useState(false);
   const [showRules, setShowRules] = useState(false);
-  const wordDisplay = getWordDisplay(player);
   const isMrWhite = player.role === "mr_white";
-  const isChameleon = player.specialRole === "chameleon";
 
   const cardBg = isMrWhite
     ? "from-slate-700/70 to-slate-900/90"
@@ -137,46 +136,7 @@ export function RoleCard({
             )}
           </AnimatePresence>
 
-          {/* Content */}
-          {isMrWhite ? (
-            <div className="flex flex-col items-center gap-3">
-              <span className="text-xs font-black uppercase tracking-widest px-3 py-1 rounded-full text-slate-300 bg-slate-400/20">
-                MR. WHITE
-              </span>
-              <ShieldQuestion className="w-12 h-12 text-slate-400" strokeWidth={1.5} />
-              <p className="text-slate-300 text-sm font-semibold text-center">
-                Tu n&apos;as pas de mot
-              </p>
-              <p className="text-slate-500 text-xs text-center leading-relaxed">
-                Fais semblant de savoir — si tu es éliminé tu pourras deviner
-              </p>
-            </div>
-          ) : isChameleon ? (
-            <div className="flex flex-col items-center gap-2">
-              <p className="text-xs text-slate-400 text-center leading-relaxed">
-                L&apos;un de ces mots est le tien :
-              </p>
-              <p className="text-2xl font-black text-white text-center leading-tight">
-                {wordDisplay.primary}
-              </p>
-              <p className="text-slate-500 text-sm">ou</p>
-              <p className="text-2xl font-black text-white text-center leading-tight">
-                {wordDisplay.secondary}
-              </p>
-            </div>
-          ) : (
-            <p className="text-4xl font-black text-white text-center leading-tight">
-              {wordDisplay.primary}
-            </p>
-          )}
-
-          {/* Lover info */}
-          {player.specialRole === "amoureux" && loverName && (
-            <div className="px-3 py-2 rounded-xl bg-orange-500/15 border border-orange-500/25 text-center">
-              <p className="text-xs text-orange-400">Ton Amoureux·se&nbsp;:</p>
-              <p className="font-black text-orange-300 text-sm mt-0.5">{loverName}</p>
-            </div>
-          )}
+          <RoleSecret player={player} loverName={loverName} />
         </motion.div>
       </div>
 

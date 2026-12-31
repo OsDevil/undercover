@@ -1,5 +1,19 @@
 import type { GameConfig, Player, SpecialRole } from "./types";
 
+/** Poids d'un joueur déjà intrus la partie d'avant : réduit, jamais nul. */
+const REPEAT_WEIGHT = 0.35;
+
+export const roleKey = (name: string) => name.trim().toLowerCase();
+
+function drawIndex(weights: number[]): number {
+  let ticket = Math.random() * weights.reduce((sum, w) => sum + w, 0);
+  for (const [index, weight] of weights.entries()) {
+    ticket -= weight;
+    if (ticket < 0) return index;
+  }
+  return weights.length - 1;
+}
+
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
@@ -9,34 +23,41 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-export function assignRoles(players: Player[], config: GameConfig): Player[] {
-  const { civilCount, undercoverCount, mrWhiteCount, specialRoles, civilWord, undercoverWord } =
-    config;
+export function assignRoles(
+  players: Player[],
+  config: GameConfig,
+  lastRoles: Record<string, Player["role"]> = {}
+): Player[] {
+  const { undercoverCount, mrWhiteCount, specialRoles, civilWord, undercoverWord } = config;
 
-  // Build role pool
-  const roles: Array<{ role: Player["role"]; word: string | null }> = [
-    ...Array(civilCount)
-      .fill(null)
-      .map(() => ({ role: "civil" as const, word: civilWord })),
-    ...Array(undercoverCount)
-      .fill(null)
-      .map(() => ({ role: "undercover" as const, word: undercoverWord })),
-    ...Array(mrWhiteCount)
-      .fill(null)
-      .map(() => ({ role: "mr_white" as const, word: null })),
-  ];
+  const intruders = shuffle<Player["role"]>([
+    ...Array<Player["role"]>(undercoverCount).fill("undercover"),
+    ...Array<Player["role"]>(mrWhiteCount).fill("mr_white"),
+  ]);
+  const seats = [...players].sort((a, b) => a.order - b.order);
+  const remaining = [...seats];
+  const drawn = new Map<string, Player["role"]>();
+  for (const role of intruders) {
+    const weights = remaining.map((p) => {
+      const last = lastRoles[roleKey(p.name)];
+      return last && last !== "civil" ? REPEAT_WEIGHT : 1;
+    });
+    const [picked] = remaining.splice(drawIndex(weights), 1);
+    if (picked) drawn.set(picked.id, role);
+  }
+  const words = { civil: civilWord, undercover: undercoverWord, mr_white: null };
 
-  const shuffledRoles = shuffle(roles);
-  const shuffledPlayers = [...players].sort((a, b) => a.order - b.order);
-
-  const assigned: Player[] = shuffledPlayers.map((p, i) => ({
-    ...p,
-    role: shuffledRoles[i]!.role,
-    word: shuffledRoles[i]!.word,
-    specialRole: null,
-    alive: true,
-    loverPartnerId: undefined,
-  }));
+  const assigned: Player[] = seats.map((p) => {
+    const role = drawn.get(p.id) ?? "civil";
+    return {
+      ...p,
+      role,
+      word: words[role],
+      specialRole: null,
+      alive: true,
+      loverPartnerId: undefined,
+    };
+  });
 
   // Assign special roles
   const activeSpecials = (Object.keys(specialRoles) as SpecialRole[]).filter(
@@ -66,7 +87,7 @@ export function assignRoles(players: Player[], config: GameConfig): Player[] {
         target.specialRole = "chameleon";
         // Caméléon sees both words — store undercover word in a second field via word encoding
         // We encode as "civil|undercover" and decode in the reveal card
-        target.word = `${civilWord}|||${undercoverWord}`;
+        target.word = shuffle([civilWord, undercoverWord]).join("|||");
       }
       continue;
     }

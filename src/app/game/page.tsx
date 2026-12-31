@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
   CheckCircle,
+  Eye,
   Heart,
   Home,
   MessageCircle,
@@ -14,6 +15,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { MrWhiteGuess } from "@/components/MrWhiteGuess";
+import { ReviewWord } from "@/components/ReviewWord";
 import { VengeanceModal } from "@/components/VengeanceModal";
 import { VoteGrid } from "@/components/VoteGrid";
 import { getAvatar } from "@/lib/gameLogic";
@@ -157,6 +159,8 @@ export default function GamePage() {
     if (phase === "lobby" || phase === "config" || phase === "reveal") router.replace("/");
   }, [phase, pendingReveal.length, router]);
 
+  const [reviewing, setReviewing] = useState(false);
+
   // Timer
   const [speakerIdx, setSpeakerIdx] = useState(0);
   const [timeLeft, setTimeLeft] = useState(config.timerDuration ?? 30);
@@ -184,7 +188,7 @@ export default function GamePage() {
 
   // Countdown
   useEffect(() => {
-    if (!config.timerEnabled || phase !== "playing" || allSpoke) return;
+    if (!config.timerEnabled || phase !== "playing" || allSpoke || reviewing) return;
     if (timeLeft <= 0) {
       setSpeakerIdx((i) => i + 1);
       setTimeLeft(config.timerDuration ?? 30);
@@ -192,7 +196,7 @@ export default function GamePage() {
     }
     const id = setTimeout(() => setTimeLeft((t) => t - 1), 1000);
     return () => clearTimeout(id);
-  }, [config.timerEnabled, config.timerDuration, phase, allSpoke, timeLeft]);
+  }, [config.timerEnabled, config.timerDuration, phase, allSpoke, timeLeft, reviewing]);
 
   // ── Elimination reveal (roles) — always before MW guess / vengeance / next round ──
   if (pendingReveal.length > 0) {
@@ -234,6 +238,10 @@ export default function GamePage() {
   // Result after reveal dismissed
   if (phase === "result") {
     return null;
+  }
+
+  if (reviewing && phase === "playing") {
+    return <ReviewWord players={players} onClose={() => setReviewing(false)} />;
   }
 
   return (
@@ -392,6 +400,15 @@ export default function GamePage() {
                   </div>
                 </section>
               )}
+
+              <button
+                type="button"
+                onClick={() => setReviewing(true)}
+                className="w-full h-12 rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] font-bold flex items-center justify-center gap-2"
+              >
+                <Eye className="w-5 h-5" />
+                Revoir mon mot
+              </button>
 
               {/* Vote button */}
               {(!config.timerEnabled || allSpoke) && (

@@ -109,9 +109,8 @@ export function getLoverPartner(players: Player[], playerId: string): Player | n
 
 export function getWordDisplay(player: Player): { primary: string; secondary?: string } {
   if (player.specialRole === "chameleon" && player.word) {
-    const parts = player.word.split("|||");
-    const words = [parts[0] ?? "", parts[1] ?? ""].sort(() => Math.random() - 0.5);
-    return { primary: words[0]!, secondary: words[1]! };
+    const [primary = "", secondary = ""] = player.word.split("|||");
+    return { primary, secondary };
   }
   return { primary: player.word ?? "—" };
 }
